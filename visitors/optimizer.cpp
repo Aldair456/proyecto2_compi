@@ -642,10 +642,22 @@ unique_ptr<Stmt> Optimizer::cloneStmt(Stmt* stmt) {
 
     // AssignStmt
     if (AssignStmt* assign = dynamic_cast<AssignStmt*>(stmt)) {
-        return make_unique<AssignStmt>(
-            assign->varName,
-            cloneExpr(assign->value.get())
-        );
+        if (assign->isArrayAssign) {
+            vector<unique_ptr<Expr>> clonedIndices;
+            for (auto& index : assign->indices) {
+                clonedIndices.push_back(cloneExpr(index.get()));
+            }
+            return make_unique<AssignStmt>(
+                assign->varName,
+                move(clonedIndices),
+                cloneExpr(assign->value.get())
+            );
+        } else {
+            return make_unique<AssignStmt>(
+                assign->varName,
+                cloneExpr(assign->value.get())
+            );
+        }
     }
 
     // Block
@@ -658,6 +670,53 @@ unique_ptr<Stmt> Optimizer::cloneStmt(Stmt* stmt) {
             }
         }
         return make_unique<Block>(move(clonedStmts));
+    }
+
+    // IfStmt
+    if (IfStmt* ifStmt = dynamic_cast<IfStmt*>(stmt)) {
+        auto condClone = cloneExpr(ifStmt->condition.get());
+        auto thenClone = cloneStmt(ifStmt->thenBranch.get());
+        unique_ptr<Stmt> elseClone = nullptr;
+        if (ifStmt->elseBranch) {
+            elseClone = cloneStmt(ifStmt->elseBranch.get());
+        }
+        return make_unique<IfStmt>(move(condClone), move(thenClone), move(elseClone));
+    }
+
+    // WhileStmt
+    if (WhileStmt* whileStmt = dynamic_cast<WhileStmt*>(stmt)) {
+        auto condClone = cloneExpr(whileStmt->condition.get());
+        auto bodyClone = cloneStmt(whileStmt->body.get());
+        return make_unique<WhileStmt>(move(condClone), move(bodyClone));
+    }
+
+    // ForStmt
+    if (ForStmt* forStmt = dynamic_cast<ForStmt*>(stmt)) {
+        unique_ptr<Stmt> initClone = nullptr;
+        unique_ptr<Expr> condClone = nullptr;
+        unique_ptr<Expr> incClone = nullptr;
+        
+        if (forStmt->initializer) {
+            initClone = cloneStmt(forStmt->initializer.get());
+        }
+        if (forStmt->condition) {
+            condClone = cloneExpr(forStmt->condition.get());
+        }
+        if (forStmt->increment) {
+            incClone = cloneExpr(forStmt->increment.get());
+        }
+        auto bodyClone = cloneStmt(forStmt->body.get());
+        
+        return make_unique<ForStmt>(move(initClone), move(condClone), move(incClone), move(bodyClone));
+    }
+
+    // ReturnStmt
+    if (ReturnStmt* retStmt = dynamic_cast<ReturnStmt*>(stmt)) {
+        if (retStmt->value) {
+            return make_unique<ReturnStmt>(cloneExpr(retStmt->value.get()));
+        } else {
+            return make_unique<ReturnStmt>(nullptr);
+        }
     }
 
     // ExprStmt
@@ -674,6 +733,21 @@ unique_ptr<Expr> Optimizer::cloneExpr(Expr* expr) {
     // IntLiteral
     if (IntLiteral* lit = dynamic_cast<IntLiteral*>(expr)) {
         return make_unique<IntLiteral>(lit->value);
+    }
+
+    // FloatLiteral
+    if (FloatLiteral* lit = dynamic_cast<FloatLiteral*>(expr)) {
+        return make_unique<FloatLiteral>(lit->value);
+    }
+
+    // LongLiteral
+    if (LongLiteral* lit = dynamic_cast<LongLiteral*>(expr)) {
+        return make_unique<LongLiteral>(lit->value);
+    }
+
+    // StringLiteral
+    if (StringLiteral* lit = dynamic_cast<StringLiteral*>(expr)) {
+        return make_unique<StringLiteral>(lit->value);
     }
 
     // Variable
@@ -697,6 +771,60 @@ unique_ptr<Expr> Optimizer::cloneExpr(Expr* expr) {
                 move(rightClone)
             );
         }
+    }
+
+    // UnaryOp
+    if (UnaryOp* unOp = dynamic_cast<UnaryOp*>(expr)) {
+        auto operandClone = cloneExpr(unOp->operand.get());
+        if (operandClone) {
+            return make_unique<UnaryOp>(unOp->op, move(operandClone));
+        }
+    }
+
+    // CastExpr
+    if (CastExpr* cast = dynamic_cast<CastExpr*>(expr)) {
+        auto exprClone = cloneExpr(cast->expr.get());
+        if (exprClone) {
+            return make_unique<CastExpr>(cast->targetType, move(exprClone));
+        }
+    }
+
+    // TernaryExpr
+    if (TernaryExpr* ternary = dynamic_cast<TernaryExpr*>(expr)) {
+        auto condClone = cloneExpr(ternary->condition.get());
+        auto trueClone = cloneExpr(ternary->exprTrue.get());
+        auto falseClone = cloneExpr(ternary->exprFalse.get());
+        if (condClone && trueClone && falseClone) {
+            return make_unique<TernaryExpr>(
+                move(condClone),
+                move(trueClone),
+                move(falseClone)
+            );
+        }
+    }
+
+    // CallExpr
+    if (CallExpr* call = dynamic_cast<CallExpr*>(expr)) {
+        vector<unique_ptr<Expr>> clonedArgs;
+        for (auto& arg : call->arguments) {
+            auto argClone = cloneExpr(arg.get());
+            if (argClone) {
+                clonedArgs.push_back(move(argClone));
+            }
+        }
+        return make_unique<CallExpr>(call->functionName, move(clonedArgs));
+    }
+
+    // ArrayAccess
+    if (ArrayAccess* arrAccess = dynamic_cast<ArrayAccess*>(expr)) {
+        vector<unique_ptr<Expr>> clonedIndices;
+        for (auto& index : arrAccess->indices) {
+            auto indexClone = cloneExpr(index.get());
+            if (indexClone) {
+                clonedIndices.push_back(move(indexClone));
+            }
+        }
+        return make_unique<ArrayAccess>(arrAccess->arrayName, move(clonedIndices));
     }
 
     // AssignExpr
